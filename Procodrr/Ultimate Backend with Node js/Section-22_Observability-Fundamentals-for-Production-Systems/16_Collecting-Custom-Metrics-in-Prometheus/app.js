@@ -7,18 +7,49 @@ import promClient from "@prometheus-io/client";
 const app = express();
 const PORT = 5000;
 
-// Collect default Node.js metrics
-promClient.collectDefaultMetrics();
-
 
 const httpRequestTotal = new promClient.Counter({
   name: 'http_request_total',
   help: 'test metric',
+  labelNames: ["method", "path", "status_code"]
+})
+
+const httpReqInFlight = new promClient.Gauge({
+  name: 'http_requests_in_flight',
+  help: 'Total http requests in flight that are being processed currently',
   labelNames: ["method", "path"]
 })
 
+
+
+// Collect default Node.js metrics
+promClient.collectDefaultMetrics();
+
+
+
 app.use((req, res, next) => {
-  httpRequestTotal.labels(req.method, req.path).inc();
+  if (req.path === "/metrics") return next();
+
+  const { method, path } = req;
+
+  httpReqInFlight.labels(method, path).inc()
+
+  res.on("finish", () => {
+    httpRequestTotal.labels(method, path, res.statusCode).inc();
+    httpReqInFlight.labels(method, path).dec();
+  })
+
+  req.on("aborted", () => {
+    httpReqInFlight.labels(method, path).dec();
+  })
+  req.on("close", () => {
+    httpReqInFlight.labels(method, path).dec();
+  })
+
+  req.on("error", () => {
+    httpReqInFlight.labels(method, path).dec();
+  })
+
   next()
 })
 
